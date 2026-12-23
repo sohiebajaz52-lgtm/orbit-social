@@ -14,8 +14,32 @@ const db=window.supabase.createClient(URL,KEY);let user=null,turn='X',cells=Arra
 const $=id=>document.getElementById(id),say=(id,t)=>$(id).textContent=t;
 async function refresh(){const {data,error}=await db.from('posts').select('id,user_id,content,image_url,created_at').order('created_at',{ascending:false}).limit(40);if(error){say('feedmsg',error.message);return} $('posts').innerHTML='';for(const p of data||[]){const el=document.createElement('article');el.className='post';const body=document.createElement('p');body.textContent=p.content||'';el.append(body);if(p.image_url){const im=document.createElement('img');im.src=p.image_url;el.append(im)}const meta=document.createElement('small');meta.className='muted';meta.textContent=new Date(p.created_at).toLocaleString();el.append(meta);$('posts').append(el)}}
 async function enter(u){user=u;$('auth').classList.add('hide');$('app').classList.remove('hide');$('who').textContent=u.email||'Signed in';const {data}=await db.from('profiles').select('username,bio').eq('id',u.id).maybeSingle();$('username').value=data?.username||'';$('bio').value=data?.bio||'';await refresh()}
-$('signup').onclick=async()=>{const {data,error}=await db.auth.signUp({email:$('email').value,password:$('password').value});say('authmsg',error?error.message:(data.session?'Account created.':'Check your email to confirm, then log in.'))};
-$('login').onclick=async()=>{const {data,error}=await db.auth.signInWithPassword({email:$('email').value,password:$('password').value});if(error)say('authmsg',error.message);else await enter(data.user)};
+async function authBusy(button,busy,label){button.disabled=busy;button.textContent=busy?'Please wait…':label}
+$('signup').onclick=async()=>{
+ const button=$('signup'),email=$('email').value.trim(),password=$('password').value;
+ if(!email||!password)return say('authmsg','Enter your email and password first.');
+ if(password.length<6)return say('authmsg','Use a password with at least 6 characters.');
+ await authBusy(button,true,'Create account');
+ try{
+  const {data,error}=await db.auth.signUp({email,password,options:{emailRedirectTo:window.location.href.split('#')[0]}});
+  if(error)throw error;
+  if(data.session&&data.user){say('authmsg','Account created. Opening Orbit Social…');await enter(data.user)}
+  else say('authmsg','Your account request was received. Open the confirmation email from Supabase, tap its confirmation link, return here, then tap Log in. Check Spam too. If you already confirmed, just log in.');
+ }catch(e){say('authmsg',e.message||'Sign-up failed. Please try again.')}
+ finally{await authBusy(button,false,'Create account')}
+};
+$('login').onclick=async()=>{
+ const button=$('login'),email=$('email').value.trim(),password=$('password').value;
+ if(!email||!password)return say('authmsg','Enter your email and password first.');
+ await authBusy(button,true,'Log in');
+ try{
+  const {data,error}=await db.auth.signInWithPassword({email,password});
+  if(error)throw error;
+  if(data.user)await enter(data.user);else say('authmsg','Login did not return a user. Please try again.');
+ }catch(e){const m=e.message||'Login failed.';say('authmsg',m.toLowerCase().includes('email not confirmed')?'Please open the confirmation email and confirm your address before logging in.':m)}
+ finally{await authBusy(button,false,'Log in')}
+};
+db.auth.onAuthStateChange((event,session)=>{if(session?.user&&!user)enter(session.user)});
 $('logout').onclick=async()=>{await db.auth.signOut();location.reload()};
 $('publish').onclick=async()=>{const content=$('posttext').value.trim();if(!content)return say('feedmsg','Write something first.');const {error}=await db.from('posts').insert({user_id:user.id,content});say('feedmsg',error?error.message:'Posted!');if(!error){$('posttext').value='';await refresh()}};
 $('saveprofile').onclick=async()=>{const username=$('username').value.trim(),bio=$('bio').value.trim();const {error}=await db.from('profiles').upsert({id:user.id,username,bio});say('profilemsg',error?error.message:'Profile saved.')};
