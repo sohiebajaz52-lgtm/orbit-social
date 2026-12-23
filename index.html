@@ -2,7 +2,7 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Orbit Social</title><script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script><style>
 :root{color-scheme:dark;font-family:Inter,system-ui,sans-serif;background:#080d19;color:#eef3ff}*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 10% 0,#18294a,#080d19 48%);min-height:100vh}.wrap{max-width:900px;margin:auto;padding:22px}.top{display:flex;justify-content:space-between;align-items:center;gap:12px}.brand{font-size:25px;font-weight:900;color:#9ce7ff}.panel{background:#121c2e;border:1px solid #293c5c;border-radius:18px;padding:18px;margin:16px 0;box-shadow:0 12px 35px #0005}input,textarea,button{font:inherit;border-radius:10px;padding:11px;border:1px solid #344967;background:#0b1424;color:#fff;width:100%;margin:5px 0}button{background:#7be0cf;color:#07131c;font-weight:800;border:0;cursor:pointer}button.alt{background:#253b59;color:#fff}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px}.muted{color:#9aabc5;font-size:13px}.hide{display:none}.post{border-top:1px solid #30415c;padding:14px 0}.post img{max-width:100%;border-radius:12px}.tabs{display:flex;gap:8px;flex-wrap:wrap}.tabs button{width:auto}.gameboard{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;max-width:280px}.cell{height:75px;font-size:26px}.status{color:#9ce7ff;min-height:20px}
 </style></head><body><main class="wrap"><header class="top"><div class="brand">✦ ORBIT SOCIAL</div><span id="who" class="muted">Not signed in</span></header>
-<section id="auth" class="panel"><h2>Welcome to your orbit</h2><p class="muted">Sign in or create an account to join the community.</p><input id="email" type="email" placeholder="Email"><input id="password" type="password" placeholder="Password"><div class="grid"><button id="signup">Create account</button><button id="login" class="alt">Log in</button></div><p id="authmsg" class="status"></p></section>
+<section id="auth" class="panel"><h2>Welcome to your orbit</h2><p class="muted">Sign in or create an account to join the community.</p><input id="email" type="email" placeholder="Email"><input id="password" type="password" placeholder="Password"><div class="grid"><button id="signup">Create account</button><button id="login" class="alt">Log in</button></div><p id="authmsg" class="status"></p><button id="resend" class="alt" type="button">Resend confirmation email</button></section>
 <section id="app" class="hide"><nav class="tabs"><button data-tab="feed">Feed</button><button data-tab="games" class="alt">Games</button><button data-tab="profile" class="alt">Profile</button><button id="logout" class="alt">Log out</button></nav>
 <div id="feed" class="panel"><h2>Community feed</h2><textarea id="posttext" placeholder="Share something with your orbit…"></textarea><button id="publish">Publish post</button><p id="feedmsg" class="status"></p><div id="posts"></div></div>
 <div id="games" class="panel hide"><h2>Game zone</h2><div class="grid"><div class="panel"><h3>Solo · Number guess</h3><p class="muted">Guess a number from 1 to 20.</p><input id="guess" type="number" min="1" max="20" placeholder="Your guess"><button id="guessbtn">Check</button><p id="guessmsg" class="status"></p></div><div class="panel"><h3>Tic-tac-toe</h3><p class="muted">Two players on this device.</p><div id="board" class="gameboard"></div><p id="gameinfo" class="status">X starts</p><button id="reset" class="alt">New round</button></div></div></div>
@@ -13,7 +13,22 @@ const URL='https://wrjydxoyyulmydjdexod.supabase.co', KEY='sb_publishable_xFhRZY
 const db=window.supabase.createClient(URL,KEY);let user=null,turn='X',cells=Array(9).fill(''),ended=false;
 const $=id=>document.getElementById(id),say=(id,t)=>$(id).textContent=t;
 async function refresh(){const {data,error}=await db.from('posts').select('id,user_id,content,image_url,created_at').order('created_at',{ascending:false}).limit(40);if(error){say('feedmsg',error.message);return} $('posts').innerHTML='';for(const p of data||[]){const el=document.createElement('article');el.className='post';const body=document.createElement('p');body.textContent=p.content||'';el.append(body);if(p.image_url){const im=document.createElement('img');im.src=p.image_url;el.append(im)}const meta=document.createElement('small');meta.className='muted';meta.textContent=new Date(p.created_at).toLocaleString();el.append(meta);$('posts').append(el)}}
-async function enter(u){user=u;$('auth').classList.add('hide');$('app').classList.remove('hide');$('who').textContent=u.email||'Signed in';const {data}=await db.from('profiles').select('username,bio').eq('id',u.id).maybeSingle();$('username').value=data?.username||'';$('bio').value=data?.bio||'';await refresh()}
+async function enter(u){
+ if(!u)return;
+ user=u;
+ $('auth').classList.add('hide');$('app').classList.remove('hide');
+ $('who').textContent=u.email||'Signed in';
+ let {data,error}=await db.from('profiles').select('username,bio').eq('id',u.id).maybeSingle();
+ if(!data&&!error){
+  const base='orbit_'+u.id.replace(/-/g,'').slice(0,10);
+  const made=await db.from('profiles').upsert({id:u.id,username:base,bio:''},{onConflict:'id'}).select('username,bio').single();
+  data=made.data;error=made.error;
+ }
+ if(error){$('who').textContent='Signed in · profile setup issue';console.error('Profile setup:',error)}
+ $('username').value=data?.username||'';
+ $('bio').value=data?.bio||'';
+ await refresh();
+}
 async function authBusy(button,busy,label){button.disabled=busy;button.textContent=busy?'Please wait…':label}
 $('signup').onclick=async()=>{
  const button=$('signup'),email=$('email').value.trim(),password=$('password').value;
@@ -27,6 +42,17 @@ $('signup').onclick=async()=>{
   else say('authmsg','Your account request was received. Open the confirmation email from Supabase, tap its confirmation link, return here, then tap Log in. Check Spam too. If you already confirmed, just log in.');
  }catch(e){say('authmsg',e.message||'Sign-up failed. Please try again.')}
  finally{await authBusy(button,false,'Create account')}
+};
+$('resend').onclick=async()=>{
+ const email=$('email').value.trim();
+ if(!email)return say('authmsg','Enter the same signup email above first.');
+ const button=$('resend');button.disabled=true;button.textContent='Sending…';
+ try{
+  const {error}=await db.auth.resend({type:'signup',email,options:{emailRedirectTo:window.location.origin+window.location.pathname}});
+  if(error)throw error;
+  say('authmsg','Confirmation email requested. Check Inbox and Spam, open the newest email, then return here and log in.');
+ }catch(e){say('authmsg',e.message||'Could not resend confirmation email.')}
+ finally{button.disabled=false;button.textContent='Resend confirmation email'}
 };
 $('login').onclick=async()=>{
  const button=$('login'),email=$('email').value.trim(),password=$('password').value;
